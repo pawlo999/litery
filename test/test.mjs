@@ -1662,7 +1662,7 @@ console.log('\n[25] LETTER SOUNDS A PARENT RECORDED (7 Oct)');
       const m = url.match(/\/a\/k+\/(pl|nb)\/([^?]+)\?v=/);
       if (m) {
         if (opt.broken) return Promise.resolve({ ok: false, status: 500 });
-        return Promise.resolve({ ok: true, clone() { return this; }, arrayBuffer: () => Promise.resolve({ clip: m[1] + ':' + decodeURIComponent(m[2]) }) });
+        return Promise.resolve({ ok: true, clone() { return this; }, arrayBuffer: () => Promise.resolve(Object.assign(new Uint8Array(opt.page ? [60, 33, 68, 79] : [82, 73, 70, 70]).buffer, { clip: m[1] + ':' + decodeURIComponent(m[2]) })) });
       }
       return Promise.reject(new Error('offline'));
     };
@@ -1689,6 +1689,9 @@ console.log('\n[25] LETTER SOUNDS A PARENT RECORDED (7 Oct)');
   a.clear(); tile(a, 'A'); await sleep(60);
   ok(a.said().join('|') === 'a jak auto' && a.w.__clips.length === 1, 'a letter with no recording (A) is said as before', JSON.stringify(a.said()));
 
+  { const p = boot(seed(), '?dev=probe', sounds({ page:true })); await sleep(150); p.click('.flag[data-lang="pl"]'); await sleep(80);
+    p.w.__probe.setWord({ kind:'letter', w:'sowa', e:'🦉' }); p.clear(); tile(p, 'O'); await sleep(900);
+    ok(!p.w.__clips.length && p.said().join('|') === 'o jak oko', 'a page answered in a sound\'s place is never played', JSON.stringify([p.w.__clips, p.said()])); p.w.close(); }
   a.clear(); const stops = a.w.__stops; tile(a, 'O'); await sleep(40); tile(a, 'A'); await sleep(600);
   ok(a.w.__stops > stops && a.said().join('|') === 'a jak auto', 'a second tap stops the recording and drops its "jak oko"', JSON.stringify(a.said()));
 
@@ -1793,6 +1796,81 @@ console.log('\n[25] LETTER SOUNDS A PARENT RECORDED (7 Oct)');
   const guardOf = f => (fs.readFileSync(f, 'utf8').match(/^def refuse_inside_a_checkout[\s\S]*?^# --- end of the part shared[^\n]*\n/m) || [''])[0];
   if (common && fs.existsSync(twin)) ok(guardOf(tool) && guardOf(tool) === guardOf(twin), 'the guard is the same as in pisz/tools/her-log.py', twin);
   else console.log('  (no ' + twin + ' yet — the copies are compared once it is on master there)');
+}
+
+console.log('\n[26] THE REVIEW OF 23 DEC');
+{
+  const seed = x => Object.assign({ goal:5, rate:.5, lang:'pl', mode:'letters', prizes:[], day:'' }, x);
+  const start = async (x, pre) => { const a = boot(seed(x), '?dev=probe', pre); await sleep(150); a.click('.flag[data-lang="pl"]'); await sleep(50); return a; };
+  /* a voice that takes time: ~1.6 s a sentence, and remembers what was cut */
+  const slow = w => { const v = { cur:null, t:0 }; w.__cut = [];
+    Object.defineProperty(w, 'speechSynthesis', { configurable:true, value:{ getVoices:() => [], onvoiceschanged:null,
+      get speaking(){ return !!v.cur; }, speak:u => { w.__said.push(u.text); v.cur = u.text; clearTimeout(v.t); v.t = setTimeout(() => { v.cur = null; }, w.__stuck ? 1e6 : 1600); },
+      cancel:() => { if(v.cur) w.__cut.push(v.cur); v.cur = null; clearTimeout(v.t); } } }); };
+  const miss = async a => { a.w.__probe.setWord({ kind:'letter', w:'sowa', e:'🦉' });
+    a.clickBtn(a.btns().findIndex(x => x !== 'S')); await sleep(2000); a.w.__cut.length = 0; a.clear(); a.clickBtn(a.btns().indexOf('S')); };
+  let a = await start({}, slow);
+  await miss(a); await sleep(2300);
+  ok(a.said()[0] === 's jak sowa' && !a.w.__cut.length && a.said().length === 2, 'AFTER A MISS "s jak sowa" IS HEARD TO THE END before the next picture speaks', JSON.stringify([a.said(), a.w.__cut]));
+  { const p = a.w.__probe; await sleep(1700); a.w.speechSynthesis.cancel(); Object.defineProperty(a.w.speechSynthesis, 'speaking', { configurable:true, get:() => false });
+    p.say(' jak sowa'); const b0 = p.voiceBusy(); await sleep(400);
+    ok(b0 && !p.voiceBusy(), 'a voice just started counts as speaking though the iPad does not say so yet'); a.w.close();
+    a = await start({}, slow); }
+  a.w.__stuck = 1; await miss(a); await sleep(6800);
+  ok(a.said().length > 1, 'a voice stuck "speaking" does not hold the game', JSON.stringify(a.said()));
+  a.w.close();
+
+  a = await start({ goal:5 }); for (let i = 0; i < 4; i++) await tapRight(a);
+  await tapRight(a, 100);
+  const b = bootFrom(saved(a)); await sleep(150);
+  ok(b.w.__probe.S.prizes.length === 1 && b.w.__probe.S.correct === 0 && b.w.__probe.LOG().filter(r => r.k === 'P').length === 1,
+     'the app closed right after the last answer: the prize is hers, once', JSON.stringify([b.w.__probe.S.prizes, b.w.__probe.S.correct]));
+  await sleep(1700);
+  ok(a.screen() === 'reward' && a.w.__probe.S.prizes.length === 1, 'and the prize screen shows that one prize', a.screen() + a.w.__probe.S.prizes.length);
+  ok(a.d.getElementById('prize').textContent === a.w.__probe.S.prizes[0], 'the same one that was saved');
+  a.w.close(); b.w.close();
+
+  a = await start({ goal:5 }); for (let i = 0; i < 4; i++) await tapRight(a);
+  await tapRight(a, 50); a.click('#navback'); await sleep(50);
+  ok(a.screen() === 'reward' && a.w.__probe.S.prizes.length === 1, '← right after the last answer still leads to her prize', a.screen()); a.w.close();
+
+  a = await start({ goal:5 }); for (let i = 0; i < 4; i++) await tapRight(a);
+  await tapRight(a, 50); a.click('[data-setlang="nb"]'); await sleep(1700); await tapRight(a);
+  ok(a.screen() === 'play' && a.w.__probe.S.prizes.length === 1, 'the language changed right after the last answer: no prize screen after one new answer', a.screen() + a.w.__probe.S.prizes.length); a.w.close();
+
+  a = await start({ goal:9 }); await tapRight(a, 50); a.click('#navback'); a.clear(); await sleep(2100);
+  ok(a.screen() === 'lang' && !a.said().length, '← right after an answer: the flags stay quiet', JSON.stringify(a.said())); a.w.close();
+
+  a = boot(seed({ goal:20, day:'2026-1-1', roundBy:{ nb:19 } }), '?dev=probe'); await sleep(150);
+  a.click('.flag[data-lang="nb"]'); await sleep(50);
+  ok(a.w.__probe.S.correct === 0, 'a new day starts the other language from no stars too', String(a.w.__probe.S.correct)); a.w.close();
+
+  a = await start({ goal:20 }); a.w.__probe.S.day = '2026-1-1'; a.w.__probe.S.correct = 19; a.w.__probe.S.roundBy = { nb:19 }; await tapRight(a, 50);
+  ok(a.w.__probe.S.correct === 1 && !a.w.__probe.S.prizes.length && !a.w.__probe.S.roundBy.nb, 'LEFT OPEN OVERNIGHT at 19 of 20: today starts from no stars, and today is what is saved', a.w.__probe.S.correct + ' ' + a.w.__probe.S.day);
+  ok(a.w.__probe.S.day !== '2026-1-1', 'the day is moved on'); a.w.close();
+
+  for (const dev of ['stats', 'board', 'reward']) {
+    const posts = [];
+    a = boot(seed({ syncKey:'k'.repeat(32), prizes:['🚀'] }), '?dev=' + dev, w => { w.fetch = (u, o) => { if (o && o.method === 'POST') posts.push(u); return Promise.reject(new Error('off')); }; });
+    await sleep(2100);
+    const st = JSON.parse(a.w.localStorage.getItem(KEY));
+    ok(!posts.length && st.prizes.length === 1 && !a.w.localStorage.getItem('litery.child.log'), '?dev=' + dev + ' NEVER WRITES OR SENDS ITS INVENTED ROWS', JSON.stringify([posts.length, st.prizes]));
+    a.w.close();
+  }
+
+  a = await start({}); const g = a.d.getElementById('gear');
+  g.dispatchEvent(new a.w.Event('touchstart')); g.dispatchEvent(new a.w.Event('touchcancel')); await sleep(1400);
+  ok(a.screen() === 'play', 'a touch iPadOS takes over on ⚙ does not open the parent panel', a.screen());
+
+  const ptr = (n, el, x) => { const e = new a.w.MouseEvent(n, { bubbles:true, clientX:x, clientY:10 }); Object.defineProperty(e, 'pointerId', { value:3 }); Object.defineProperty(e, 'pointerType', { value:'touch' }); el.dispatchEvent(e); };
+  a.w.__probe.setWord({ kind:'letter', w:'sowa', e:'🦉' });
+  { const old = [...a.d.querySelectorAll('#opts .opt')].find(b => b.textContent !== 'S');
+    ptr('pointerdown', old, 10); a.w.__probe.setWord({ kind:'letter', w:'kot', e:'🐱' }); ptr('pointerup', a.d.body, 12);
+    ok(a.w.__probe.S.missed === false, 'A FINGER LIFTED OFF THE LAST QUESTION\'S TILE IS NO MISS ON THE NEXT ONE'); a.w.__probe.setWord({ kind:'letter', w:'sowa', e:'🦉' }); }
+  const right = [...a.d.querySelectorAll('#opts .opt')].find(b => b.textContent === 'S');
+  ptr('pointerdown', right, 10); ptr('pointerup', a.d.body, 60); ok(!right.classList.contains('good'), 'a finger that slid 50 px away is no tap');
+  ptr('pointerdown', right, 10); ptr('pointerup', a.d.body, 30); ok(right.classList.contains('good'), 'A FINGER THAT SLID 20 PX STILL ANSWERS');
+  a.w.close();
 }
 
 console.log('\n' + pass + ' passed, ' + fail + ' failed');
