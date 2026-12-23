@@ -1,7 +1,7 @@
 /* Offline for the published copy. Network-first so a new build lands as soon
    as there is a connection, cache fallback so the home-screen icon still
    opens in the car, at her grandmother's, or with the laptop switched off. */
-const CACHE  = 'litery-v29';
+const CACHE  = 'litery-v30';
 const ASSETS = ['./', './index.html', './manifest.json',
                 './icon-512.png', './apple-touch-icon.png'];
 
@@ -22,13 +22,20 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  /* only this app's own files: a sound from the sync service that failed was
+     answered with index.html, and that page was then kept as the sound      */
+  if (new URL(e.request.url).origin !== self.location.origin) return;
+  /* The network first, but never a blank screen: a host error (a 503 page) or
+     4 s without an answer gives her this device's copy, and only a good
+     answer is ever kept as that copy                                      */
+  const kept = () => caches.match(e.request).then(r => r || (e.request.mode === 'navigate' ? caches.match('./index.html') : undefined));
+  const net = fetch(e.request).then(res => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {}); }
+    return res;
+  });
+  const slow = new Promise(r => setTimeout(r, 4000));
+  e.waitUntil(net.catch(() => {}));
   e.respondWith(
-    fetch(e.request)
-      .then(res => {
-        const copy = res.clone();
-        caches.open(CACHE).then(c => c.put(e.request, copy)).catch(() => {});
-        return res;
-      })
-      .catch(() => caches.match(e.request).then(r => r || caches.match('./index.html')))
+    Promise.race([net, slow]).then(res => res && res.ok ? res : caches.match(e.request, { ignoreSearch: true }).then(k => k || net), () => kept().then(k => k || Response.error()))
   );
 });

@@ -187,6 +187,14 @@ consonant that sounds as the Polish one does (b d f g j k l m n p s t, v = Polis
 Polish recording until a Norwegian one exists. Vowels keep the voice (a Norwegian vowel's name
 is its sound); h (Polish /x/) and r (his is rolled) keep their names.
 
+## 9 · 23 Dec: a review of the whole app (b52, his call 1a) — faults only
+
+The next picture waits for "s jak sowa" (at most 6 s); the prize is saved at
+the last right answer; a new day is noticed without a restart, in both
+languages; a finger that slides 30 px still answers; `?dev=stats`, `board`
+and `reward` never save or send; only a real recording is kept as a sound;
+a host error page is never shown or kept instead of the device's copy.
+
 ## 7 · Where this could go wrong
 
 - **Advancement outrunning her.** Hence two days, never mid-round, and a

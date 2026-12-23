@@ -392,7 +392,7 @@
 (function () {
 'use strict';
 
-var BUILD = 51;
+var BUILD = 52;
 /* The sync service. The URL is public; the key the parent pastes in is the
    only credential, because there is no login for a four-year-old.        */
 var SYNC_URL = 'https://litery-sync.pawlo999.workers.dev';   /* visible bottom-right and in the parent panel */
@@ -589,6 +589,7 @@ function loadLog(){
   try{ MASTERY = JSON.parse(readKey(MKEY) || '{}'); }catch(e){ MASTERY = {}; }
 }
 function saveLog(){
+  if(S.demo) return;                     /* ?dev= pictures: invented rows */
   try{
     if(LOG.length > LOG_CAP) LOG = LOG.slice(-LOG_CAP);
     localStorage.setItem(LKEY, JSON.stringify(LOG));
@@ -641,7 +642,7 @@ function record(target, distractor, wrongTaps, ms){
    server replays both histories, so neither device is authoritative and one
    opened after a long gap cannot erase the other.                        */
 function cloudSync(){
-  if(!S.syncKey || S.practice) return;
+  if(!S.syncKey || S.practice || S.demo) return;
   S.syncMsg = 'syncing…';
   fetch(SYNC_URL + '/s/' + encodeURIComponent(S.syncKey), {
     method:'POST',
@@ -670,7 +671,7 @@ function cloudSync(){
 }
 
 function syncUp(){
-  if(S.practice) return;
+  if(S.practice || S.demo) return;
   /* the published copy is https with no endpoint behind it; a cross-origin
      post to a plain-http LAN address is blocked anyway. skip it quietly.  */
   if(location.protocol !== 'http:') return;
@@ -694,6 +695,14 @@ function median(a){
 
 function today(){ var d=new Date(); return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate(); }
 
+/* a new day starts from no stars, in both languages. Not only at start-up:
+   the app may stay open on the iPad overnight                            */
+function rollDay(){
+  if(S.day === today()) return false;
+  S.day = today(); S.correct = 0; S.firstTry = 0; S.asked = 0; S.roundBy = {};
+  return true;
+}
+
 function load(){
   try{
     var raw = readKey(KEY);
@@ -707,7 +716,8 @@ function load(){
       if(o.day === today()){ S.correct = o.correct||0; S.firstTry = o.firstTry||0; S.asked = o.asked||0; }
     }
   }catch(e){}
-  if(S.day !== today()){ S.day = today(); S.correct = 0; S.firstTry = 0; S.asked = 0; }
+  /* the other language's round too: yesterday's 19 of 20 gave a prize for one answer */
+  rollDay();
   if(S.correct >= S.goal) S.correct = 0;
   /* renaming sticker->prize bumped the storage key and wiped what she had
      already earned. give those three back, once. never bump a key again -
@@ -717,6 +727,7 @@ function load(){
      earned. Import below is the honest way to move a collection.            */
 }
 function save(){
+  if(S.demo) return;
   try{
     localStorage.setItem(KEY, JSON.stringify({
       rate:S.rate, goal:S.goal, lang:S.lang, mode:S.mode, name:S.name,
@@ -745,6 +756,7 @@ if('speechSynthesis' in window){
 }
 
 /* everything handed to the speaker is lowercase — iOS announces capitals otherwise */
+var SPOKE = 0;
 function say(text, rate){
   sndStop();
   if(!('speechSynthesis' in window)) return;
@@ -753,6 +765,7 @@ function say(text, rate){
   var v = VOICE[S.lang];
   if(v){ u.voice = v; u.lang = v.lang; }
   u.rate = rate || S.rate;
+  SPOKE = Date.now();
   speechSynthesis.speak(u);
 }
 
@@ -761,7 +774,8 @@ var AC = null;
 function tone(freqs){
   try{
     AC = AC || new (window.AudioContext||window.webkitAudioContext)();
-    if(AC.state === 'suspended') AC.resume();
+    /* 'interrupted' too: iOS leaves it so after a call */
+    if(AC.state !== 'running' && AC.state !== 'closed'){ var p = AC.resume(); if(p && p.catch) p.catch(function(){}); }
     freqs.forEach(function(f,i){
       var o = AC.createOscillator(), g = AC.createGain();
       o.type='sine'; o.frequency.value=f;
@@ -795,7 +809,7 @@ var SND = { base:'https://pisz-sync.pawlo999.workers.dev/a/', cache:'sounds-v1',
                Not vowels (the voice says their name, which is their sound),
                not h (Polish /x/), not r (his is rolled); NB v is Polish w.  */
             borrow:{ nb:{ pl:{ b:'b', d:'d', f:'f', g:'g', j:'j', k:'k', l:'l', m:'m', n:'n', p:'p', s:'s', t:'t', v:'w' } } },
-            index:{}, bufs:{}, gen:0, src:null, t:0 };
+            index:{}, bufs:{}, gen:0, src:null, t:0, busy:false };
 function sndClip(c){ c = String(c).toLowerCase(); return (SND.same[S.lang] && SND.same[S.lang][c]) || c; }
 /* which recording a letter plays: its own, else the one it borrows */
 function sndSource(c){
@@ -809,19 +823,25 @@ function sndHas(c){ return !!sndSource(c); }
 function sndUrl(lang, k){
   return SND.base + encodeURIComponent(S.syncKey) + '/' + lang + '/' + encodeURIComponent(k) + '?v=' + (SND.index[lang] && SND.index[lang][k]);
 }
+/* a page kept in a sound's place (our own offline copy did that until b52)
+   is fetched again, not played                                           */
+function isWav(ab){ var b = new Uint8Array(ab, 0, Math.min(4, ab.byteLength)); return b[0] === 82 && b[1] === 73 && b[2] === 70 && b[3] === 70; }
 /* this device's copy first, so they play offline; the network fills it */
 function sndBytes(url){
   function net(){
     return fetch(url).then(function(r){
       if(!r.ok) throw new Error('no clip');
-      var copy = r.clone();
-      try{ if(window.caches) caches.open(SND.cache).then(function(cc){ return cc.put(url, copy); }).catch(function(){}); }catch(e){}
       return r.arrayBuffer();
+    }).then(function(ab){
+      if(!isWav(ab)) throw new Error('not a sound');
+      try{ if(window.caches){ var copy = new Response(ab.slice(0), { headers:{ 'content-type':'audio/wav' } });
+        caches.open(SND.cache).then(function(cc){ return cc.put(url, copy); }).catch(function(){}); } }catch(e){}
+      return ab;
     });
   }
   if(!window.caches) return net();
   return caches.open(SND.cache).then(function(cc){ return cc.match(url); })
-    .then(function(hit){ return hit ? hit.arrayBuffer() : net(); }).catch(net);
+    .then(function(hit){ return hit ? hit.arrayBuffer().then(function(ab){ return isWav(ab) ? ab : net(); }) : net(); }).catch(net);
 }
 function sndLoad(c){
   var src = sndSource(c);
@@ -849,7 +869,7 @@ function sndRefresh(){
   }).catch(function(){});
 }
 function sndStop(){
-  SND.gen++; clearTimeout(SND.t);
+  SND.gen++; clearTimeout(SND.t); SND.busy = false;
   if(SND.src){ try{ SND.src.stop(); }catch(e){} SND.src = null; }
 }
 /* "[s] jak sowa". Not recorded, not loaded within 0.7 s, or the audio off:
@@ -859,7 +879,8 @@ function sayWith(c, rest, plain, rate){
   try{ speechSynthesis.cancel(); }catch(e){}
   sndStop();
   var gen = SND.gen, done = false;
-  function fall(){ if(done || gen !== SND.gen) return; done = true; if(plain) say(plain, rate); }
+  SND.busy = true;                     /* until the voice has the rest of it */
+  function fall(){ if(done || gen !== SND.gen) return; done = true; SND.busy = false; if(plain) say(plain, rate); }
   SND.t = setTimeout(fall, 700);
   sndLoad(c).then(function(b){
     if(done || gen !== SND.gen) return;
@@ -1119,6 +1140,7 @@ function sayWrong(val){
 }
 
 function render(){
+  S.won = '';        /* a new question: a prize screen that was skipped does not come after it (the prize is saved) */
   var wd = $('word'), opts = $('opts'), pic = $('pic'), choices;
   wd.textContent = ''; opts.textContent = '';
   $('hint').textContent = UI[S.lang].tap;
@@ -1225,6 +1247,7 @@ function render(){
 
 function answer(val, btn){
   if(S.locked) return;
+  rollDay();
   unlock();
   if(!S.firstTap) S.firstTap = Date.now() - S.qStart;
 
@@ -1254,34 +1277,43 @@ function answer(val, btn){
      teaching moment. a clean answer just hears the word, as before.  */
   if(S.missed && S.word.kind === 'letter'){
     var said = S.answer + LINK[S.lang] + S.word.w, ans = S.answer, rest = LINK[S.lang] + S.word.w;
-    setTimeout(function(){ sayWith(ans, rest, said, letterRate()); }, 260);
+    S.sayT = setTimeout(function(){ sayWith(ans, rest, said, letterRate()); }, 260);
   }
   else if(S.word.kind === 'first'){
     /* the two words side by side, or the letter inside its word: the same start, heard */
     var pair = S.word.variant === 'a' ? S.word.w + ', ' + S.word.cue.w : S.word.t + LINK[S.lang] + S.word.w;
     var letterOf = S.word.variant === 'a' ? '' : S.word.t, restOf = LINK[S.lang] + S.word.w;
-    setTimeout(function(){ if(letterOf) sayWith(letterOf, restOf, pair, letterRate()); else say(pair, letterRate()); }, 260);
+    S.sayT = setTimeout(function(){ if(letterOf) sayWith(letterOf, restOf, pair, letterRate()); else say(pair, letterRate()); }, 260);
   }
-  else setTimeout(sayQuestion, 260);
+  else S.sayT = setTimeout(sayQuestion, 260);
   if(S.missed && S.word.kind === 'letter') comeBack(S.answer);
   drawStars();
   updateTrophy();
-  save();
+  /* the round's prize is hers from this moment, not from the prize screen:
+     the app closed in between used to lose it                             */
+  if(progress() >= S.goal) S.won = bankPrize(); else save();
 
-  var answered = S.word;
-  setTimeout(function(){
+  var answered = S.word, since = Date.now();
+  setTimeout(function next(){
     /* she opened the board (or a parent the panel) during the pause: leave
        it alone. leaveBoard/leaveParent pick the round up on the way back,
        and if they already have, this question is no longer the live one. */
     if(S.word !== answered || !S.locked) return;
-    var on = currentScreen();
-    if(on === 'board' || on === 'parent' || on === 'stats') return;
+    if(currentScreen() !== 'play') return;
+    /* let "s … jak sowa" finish: the next picture's word cut it off after
+       every miss. Not for ever — a voice stuck "speaking" must not hold her */
+    if(voiceBusy() && Date.now() - since < 6000){ setTimeout(next, 80); return; }
     advance();
   }, 1650);
 }
 
+function voiceBusy(){
+  /* the first 250 ms: the engine may not report it speaking yet */
+  try{ return SND.busy || Date.now() - SPOKE < 250 || !!speechSynthesis.speaking; }catch(e){ return false; }
+}
+
 function advance(){
-  if(progress() >= S.goal) finish();
+  if(S.won) finish();
   else { S.word = nextWord(); render(); sayQuestion(); }
 }
 
@@ -1395,8 +1427,8 @@ function confetti(){
   setTimeout(function(){ host.className = 'confetti'; host.textContent = ''; }, 3600);
 }
 
-function finish(){
-  S.back = {};       /* a new round gives every letter its returns back */
+/* one prize, recorded once, and the round starts again from nothing */
+function bankPrize(){
   var st = awardPrize();
   if(!S.practice){
     /* reset BEFORE save: saving first stored correct = goal, and a same-day
@@ -1411,6 +1443,13 @@ function finish(){
     cloudSync();    /* and the cloud, always */
   }
   if(S.practice) S.practiceN = 0; else S.correct = 0;
+  return st;
+}
+
+function finish(){
+  S.back = {};       /* a new round gives every letter its returns back */
+  var st = S.won || bankPrize();
+  S.won = '';
   $('prize').textContent = st;
   $('rtitle').textContent = nm(UI[S.lang].title);
   $('rsub').textContent   = UI[S.lang].sub;
@@ -1491,13 +1530,40 @@ $('again').addEventListener('click', function(){
 var press = null;
 $('gear').addEventListener('touchstart', function(){ press = setTimeout(openParent, 1200); });
 $('gear').addEventListener('touchend',   function(){ clearTimeout(press); });
+/* a touch iPadOS takes over (Control Center sits in this corner) is no long press */
+$('gear').addEventListener('touchcancel', function(){ clearTimeout(press); });
 $('gear').addEventListener('mousedown',  function(){ press = setTimeout(openParent, 1200); });
 $('gear').addEventListener('mouseup',    function(){ clearTimeout(press); });
+
+/* A tap counts when the finger lifts, as in Pisz since 12 Oct ("it shows the
+   press but nothing happens"): iPadOS drops the click when the finger slides
+   a little or the pressed button sinks from under it. The touch's own click
+   then counts no more; the parent screens keep the plain click.          */
+var TAP = { el:null, x:0, y:0, t:0, id:null, at:0 };
+function tapScreen(){ var on = currentScreen(); return on !== 'parent' && on !== 'stats' && on !== 'setup'; }
+document.addEventListener('pointerdown', function(e){
+  var b = e.pointerType !== 'mouse' && tapScreen() && e.target.closest ? e.target.closest('button, .cell.tappable') : null;
+  TAP.el = b && b.id !== 'gear' ? b : null;
+  if(TAP.el){ TAP.x = e.clientX; TAP.y = e.clientY; TAP.t = Date.now(); TAP.id = e.pointerId; }
+}, true);
+document.addEventListener('pointerup', function(e){
+  var b = TAP.el; if(!b || e.pointerId !== TAP.id) return;
+  TAP.el = null;
+  /* a tile gone under her finger is no answer to the question that came instead */
+  if(!b.isConnected || !tapScreen() || Math.hypot(e.clientX - TAP.x, e.clientY - TAP.y) > 30 || Date.now() - TAP.t > 1500) return;
+  TAP.at = Date.now();
+  b.click();
+}, true);
+document.addEventListener('pointercancel', function(){ TAP.el = null; }, true);
+document.addEventListener('click', function(e){
+  if(e.isTrusted && Date.now() - TAP.at < 700){ e.stopImmediatePropagation(); e.preventDefault(); }
+}, true);
 
 /* A round belongs to a language. One shared counter meant switching at 19 of
    20 handed her a prize on the first Norwegian question — exactly what it
    looked like from outside: a prize arriving after one answer.            */
 function setLang(lang){
+  rollDay();
   S.roundBy[S.lang] = S.correct;
   S.lang = lang;
   S.correct = S.roundBy[lang] || 0;
@@ -1515,6 +1581,7 @@ function switchTo(lang){
   setTimeout(sayQuestion, 1500);
 }
 
+document.addEventListener('visibilitychange', function(){ if(!document.hidden && rollDay()){ save(); drawStars(); } });
 $('swaplang').addEventListener('click', function(){ switchTo(S.lang === 'pl' ? 'nb' : 'pl'); });
 
 function paintChoices(){
@@ -1863,6 +1930,9 @@ $('goal').addEventListener('input', function(e){
   $('goalv').textContent = S.goal; save(); drawStars();
 });
 var dev = (location.search.match(/dev=([a-z]+)/) || [])[1];
+/* these three draw invented rows and prizes. With her key on the device
+   the start-up sync sent them into her record for good                   */
+if(dev === 'stats' || dev === 'board' || dev === 'reward') S.demo = true;
 var devMode = (location.search.match(/[?&]m=([a-z]+)/) || [])[1];
 if(devMode) S.mode = devMode;
 var devN = (location.search.match(/[?&]n=(\d+)/) || [])[1];
@@ -1882,7 +1952,7 @@ else if(dev === 'play'){ S.word = nextWord();
 else if(dev === 'welcome'){ $('wtitle').textContent = nm(SAY[S.lang].hi) + '!'; show('welcome'); }
 else if(dev === 'probe'){ window.__probe = { chooseTarget:chooseTarget, nextWord:nextWord, activePool:activePool, S:S,
                                              STAGE:STAGE, isResting:isResting, firstSound:firstSound, LOG:function(){ return LOG; },
-                                             render:render, sayLetter:sayLetter, setWord:function(w){ S.word = w; render(); } }; }
+                                             render:render, sayLetter:sayLetter, say:say, voiceBusy:voiceBusy, setWord:function(w){ S.word = w; render(); } }; }
 else if(dev === 'lang'){ show('lang'); }
 else if(dev === 'parent'){ S.word = nextWord(); render(); openParent(); }
 else if(dev === 'stats'){
@@ -1914,7 +1984,11 @@ else if(dev === 'reward'){
   finish();                     /* the real path, so a crash here shows up */
 }
 
-$('navback').addEventListener('click', function(){ speechSynthesis.cancel(); show('lang'); });
+$('navback').addEventListener('click', function(){
+  clearTimeout(S.sayT); sndStop(); speechSynthesis.cancel();
+  if(S.won){ finish(); return; }
+  show('lang');
+});
 $('trophy').addEventListener('click', openBoard);
 $('toboard').addEventListener('click', openBoard);
 $('book').addEventListener('click', openBoard);
